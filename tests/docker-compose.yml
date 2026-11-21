@@ -1,0 +1,79 @@
+# E2E stack for mwaeckerlin/pico-httpd: the server under test on the files of
+# tests/e2e/app, three more servers with other options, and a client that
+# speaks HTTP with Python's http.client and raw sockets.
+name: pico-httpd-e2e
+
+x-server: &server
+  image: mwaeckerlin/pico-httpd
+  depends_on:
+    test-files:
+      condition: service_completed_successfully
+  volumes:
+    - app:/app:ro
+
+services:
+  # the files the servers deliver: an empty volume takes the content its first
+  # container has at the mount point, here tests/e2e/app copied into the
+  # image, so no host directory is mounted; big.bin is larger than the
+  # socket buffers, so its answer is still being sent when a client leaves
+  test-files:
+    build:
+      context: e2e/app
+      dockerfile_inline: |
+        FROM mwaeckerlin/very-base
+        COPY . /app/
+        RUN dd if=/dev/zero of=/app/big.bin bs=1048576 count=8
+    command: ["true"]
+    volumes:
+      - app:/app
+
+  # the default prefix /env with three listed variables and one that is not;
+  # init puts the server below PID 1, which the kernel spares from SIGPIPE,
+  # as in a deployment with an init process
+  pico-httpd:
+    <<: *server
+    init: true
+    build:
+      context: ..
+    command: ["-e", "APP_URL,APP_QUOTED,APP_MULTILINE"]
+    environment:
+      APP_URL: https://api.example.com
+      APP_QUOTED: 'say "hi" \ bye'
+      APP_MULTILINE: "first\nsecond\ttab"
+      OTHER: not-listed
+
+  # the environment on another path
+  pico-prefix:
+    <<: *server
+    command: ["-p", "/settings", "-e", "APP_URL"]
+    environment:
+      APP_URL: https://api.example.com
+
+  # the environment switched off with an empty prefix
+  pico-noenv:
+    <<: *server
+    command: ["-p", ""]
+    environment:
+      APP_URL: https://api.example.com
+
+  # a header limit of 200 bytes and a request timeout of two seconds; without
+  # -e, /env delivers none of the variables, the secret included
+  pico-limits:
+    <<: *server
+    command: ["-l", "200", "-t", "2"]
+    environment:
+      APP_SECRET: pico-httpd-e2e-secret
+
+  tester:
+    build:
+      context: e2e
+    profiles:
+      - tester
+    depends_on:
+      - pico-httpd
+      - pico-prefix
+      - pico-noenv
+      - pico-limits
+
+volumes:
+  app:

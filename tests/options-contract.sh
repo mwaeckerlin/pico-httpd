@@ -45,6 +45,49 @@ else
         _fail "current_prints_the_defaults" "${DEFAULTS}"
     fi
 
+    # every option takes its default from an environment variable
+    VARIABLES=(-e PORT=9001 -e ROOT=/srv -e ENV_PREFIX=/cfg -e ENV_LIST=APP_URL -e APP_URL=x -e OTHER=y
+               -e HEADER_LIMIT=2048 -e TIMEOUT=5)
+    # and an option wins over its variable, -e replaces the list of ENV_LIST
+    FROM_ENV=$(docker run --rm --pull=never "${VARIABLES[@]}" "${IMAGE}" -c 2>&1)
+    OVERRIDE=$(docker run --rm --pull=never "${VARIABLES[@]}" "${IMAGE}" --port 9002 -r /www -p /p -e OTHER -l 100 -t 7 -c 2>&1)
+    if [[ "${FROM_ENV}" == *"port:   9001"* && "${FROM_ENV}" == *"root:   /srv"* && "${FROM_ENV}" == *"prefix: /cfg"* \
+          && "${FROM_ENV}" == *$'env:    APP_URL\nlimit:  2048'* && "${FROM_ENV}" == *"timeout: 5"* \
+          && "${OVERRIDE}" == *"port:   9002"* && "${OVERRIDE}" == *"root:   /www"* && "${OVERRIDE}" == *"prefix: /p"* \
+          && "${OVERRIDE}" == *$'env:    OTHER\nlimit:  100'* && "${OVERRIDE}" == *"timeout: 7"* ]]; then
+        _pass "variables_set_the_defaults_options_win"
+    else
+        _fail "variables_set_the_defaults_options_win" "${FROM_ENV} / ${OVERRIDE}"
+    fi
+
+    # an empty ENV_PREFIX switches /env off like -p '', an empty PORT takes the default
+    EMPTY=$(docker run --rm --pull=never -e ENV_PREFIX= -e PORT= "${IMAGE}" -c 2>&1)
+    if [[ "${EMPTY}" == *$'prefix: \nenv:'* && "${EMPTY}" == *"port:   8080"* ]]; then
+        _pass "empty_variables"
+    else
+        _fail "empty_variables" "${EMPTY}"
+    fi
+
+    for SETTING in PORT=abc HEADER_LIMIT=-1 TIMEOUT=abc; do
+        INVALID=$(docker run --rm --pull=never -e "${SETTING}" "${IMAGE}" -c 2>&1)
+        CODE=$?
+        if [[ ${CODE} -eq 1 && "${INVALID}" == *"Invalid value for variable ${SETTING%%=*}: ${SETTING#*=}"* ]]; then
+            _pass "invalid_${SETTING%%=*}_stops_the_server"
+        else
+            _fail "invalid_${SETTING%%=*}_stops_the_server" "exit ${CODE}: ${INVALID}"
+        fi
+    done
+
+    # an option replaces an invalid variable, the other variables stay in effect,
+    # and -r replaces the ROOT of the image
+    WINS=$(docker run --rm --pull=never -e PORT=abc -e HEADER_LIMIT=4096 "${IMAGE}" --port 9003 -r /www -c 2>&1)
+    CODE=$?
+    if [[ ${CODE} -eq 0 && "${WINS}" == *"port:   9003"* && "${WINS}" == *"root:   /www"* && "${WINS}" == *"limit:  4096"* ]]; then
+        _pass "option_replaces_invalid_variable"
+    else
+        _fail "option_replaces_invalid_variable" "exit ${CODE}: ${WINS}"
+    fi
+
     UNKNOWN=$(docker run --rm --pull=never "${IMAGE}" --bogus 2>&1)
     CODE=$?
     if [[ ${CODE} -eq 1 && "${UNKNOWN}" == *"Unknown option: --bogus"* ]]; then

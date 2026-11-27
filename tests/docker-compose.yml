@@ -1,5 +1,5 @@
 # E2E stack for mwaeckerlin/pico-httpd: the server under test on the files of
-# tests/e2e/app, three more servers with other options, and a client that
+# tests/e2e/app, four more servers with other options or variables, and a client that
 # speaks HTTP with Python's http.client and raw sockets.
 name: pico-httpd-e2e
 
@@ -64,6 +64,18 @@ services:
     environment:
       APP_SECRET: pico-httpd-e2e-secret
 
+  # every setting from the environment, no option on the command line
+  pico-variables:
+    <<: *server
+    environment:
+      PORT: "8081"
+      ROOT: /app/sub
+      ENV_PREFIX: /settings
+      ENV_LIST: APP_URL
+      HEADER_LIMIT: "200"
+      APP_URL: https://api.example.com
+      OTHER: not-listed
+
   tester:
     build:
       context: e2e
@@ -74,6 +86,7 @@ services:
       - pico-prefix
       - pico-noenv
       - pico-limits
+      - pico-variables
 
 volumes:
   app:

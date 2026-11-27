@@ -10,7 +10,8 @@ import sys
 import time
 
 PORT = 8080
-SERVERS = ("pico-httpd", "pico-prefix", "pico-noenv", "pico-limits")
+SERVERS = (("pico-httpd", PORT), ("pico-prefix", PORT), ("pico-noenv", PORT), ("pico-limits", PORT),
+           ("pico-variables", 8081))
 results = []
 
 
@@ -19,20 +20,20 @@ def check(name, condition, detail=""):
     print(f"  {'PASS' if condition else 'FAIL'}  {name}" + ("" if condition else f": {detail}"))
 
 
-def wait_for(host):
+def wait_for(host, port):
     # the servers start beside this client and no event says when one
     # listens; each is asked once a second, at most a minute on a loaded machine
     for _ in range(60):
         try:
-            socket.create_connection((host, PORT), timeout=2).close()
+            socket.create_connection((host, port), timeout=2).close()
             return
         except OSError:
             time.sleep(1)
-    raise SystemExit(f"{host} does not listen on port {PORT}")
+    raise SystemExit(f"{host} does not listen on port {port}")
 
 
-def request(host, path, method="GET", headers=None):
-    connection = http.client.HTTPConnection(host, PORT, timeout=10)
+def request(host, path, method="GET", headers=None, port=PORT):
+    connection = http.client.HTTPConnection(host, port, timeout=10)
     connection.request(method, path, headers=headers or {})
     response = connection.getresponse()
     body = response.read()
@@ -48,9 +49,9 @@ def parse(body):
         return None
 
 
-def raw(host, data, timeout=10):
+def raw(host, data, timeout=10, port=PORT):
     """Send raw bytes, return what the server answers until it closes."""
-    with socket.create_connection((host, PORT), timeout=timeout) as s:
+    with socket.create_connection((host, port), timeout=timeout) as s:
         s.sendall(data)
         answer = b""
         while True:
@@ -60,8 +61,8 @@ def raw(host, data, timeout=10):
             answer += chunk
 
 
-for server in SERVERS:
-    wait_for(server)
+for server, port in SERVERS:
+    wait_for(server, port)
 print("==> E2E: pico HTTP daemon")
 
 # F1: files below /app, with the content type of their extension
@@ -139,6 +140,17 @@ check("env_without_list_answers_empty_object",
       status == 200 and content_type == "application/json" and parse(body) == {}
       and b"pico-httpd-e2e-secret" not in body, (status, content_type, body[:200]))
 
+# F10: a server configured by environment variables alone listens on PORT, serves ROOT,
+# answers ENV_LIST on ENV_PREFIX and refuses a request above HEADER_LIMIT
+status, _, body = request("pico-variables", "/", port=8081)
+check("variables_set_port_and_root", status == 200 and b"pico-httpd-e2e-sub" in body, (status, body[:80]))
+status, content_type, body = request("pico-variables", "/settings", port=8081)
+check("variables_set_prefix_and_list", status == 200 and parse(body) == {"APP_URL": "https://api.example.com"},
+      (status, body[:200]))
+answer = raw("pico-variables", b"GET / HTTP/1.1\r\nHost: pico-variables\r\nX-Fill: " + b"x" * 300 + b"\r\n\r\n",
+             port=8081)
+check("variables_set_the_header_limit", answer.startswith("HTTP/1.1 431 "), answer[:200])
+
 # F3: only GET is answered, a request line without method, path and version answers 400
 status, _, body = request("pico-httpd", "/index.html", method="POST")
 check("post_answers_501", status == 501, (status, body[:80]))
@@ -172,6 +184,19 @@ check("error_answer_carries_no_request_text", answer.startswith("HTTP/1.1 404 ")
 answer = raw("pico-limits", b"GET / HTTP/1.1\r\nHost: pico-limits\r\nX-Fill: " + b"x" * 300 + b"\r\n\r\n")
 check("header_limit_answers_431", answer.startswith("HTTP/1.1 431 "), answer[:200])
 
+# F5: without -l, a request of up to 1MB is answered, a larger one answers 431,
+# so one client cannot fill the memory of the container
+def fill(size):
+    head = b"GET /index.html HTTP/1.1\r\nHost: pico-httpd\r\nX-Fill: "
+    end = b"\r\n\r\n"
+    try:
+        return raw("pico-httpd", head + b"x" * (size - len(head) - len(end)) + end)
+    except OSError as error:
+        return repr(error)
+below, above = fill(1024 * 1024 - 1024), fill(1024 * 1024 + 1024)
+check("unlimited_request_is_capped_at_1_mb",
+      below.startswith("HTTP/1.1 200 ") and above.startswith("HTTP/1.1 431 "), (below[:100], above[:100]))
+
 # F5: an incomplete request answers 408 once the timeout of two seconds is over
 start = time.monotonic()
 answer = raw("pico-limits", b"GET / HTTP/1.1\r\nHost: pico-limits\r\n")
@@ -198,7 +223,7 @@ check("parallel_clients_served", answers == [200, 200, 200], answers)
 for _ in range(5):
     with socket.create_connection(("pico-httpd", PORT), timeout=10) as s:
         s.sendall(b"GET /big.bin HTTP/1.1\r\nHost: pico-httpd\r\n\r\n")
-# no event tells when the server has written to the closed connections; 8 MiB
+# no event tells when the server has written to the closed connections; 8MB
 # take some milliseconds in the compose network, one second leaves room for a
 # loaded machine
 time.sleep(1)

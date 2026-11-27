@@ -20,6 +20,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -105,8 +106,9 @@ public:
 
 class InvalidValue : public Exception {
 public:
-  InvalidValue(const std::string &option, const std::string &value)
-      : Exception("Invalid value for option " + option + ": " + value +
+  // source: "option --port" or "variable PORT"
+  InvalidValue(const std::string &source, const std::string &value)
+      : Exception("Invalid value for " + source + ": " + value +
                   "\nUse -h or --help for usage information.") {}
 };
 
@@ -134,8 +136,11 @@ public:
 //====================================================== ClientRequest
 class ClientRequest {
 public:
+  // -l 0 sets no limit by the operator, the server still keeps at most 1MB
+  static constexpr size_t maxHeaderLimit = 1024 * 1024;
   ClientRequest(size_t headerLimit = 0, uint32_t timeoutSec = 0)
-      : _headerLimit(headerLimit), _timeoutSec(timeoutSec) {}
+      : _headerLimit(headerLimit ? headerLimit : maxHeaderLimit),
+        _timeoutSec(timeoutSec) {}
   virtual ~ClientRequest() = default;
   virtual void handleRequest(int clientSocket, const std::string &request) = 0;
   void process(int clientSocket) {
@@ -234,7 +239,7 @@ private:
       if (n == 0) // the client has sent all it will send
         return request.empty() ? Received::Closed : Received::Complete;
       request.append(buffer, static_cast<size_t>(n));
-      if (_headerLimit && request.size() > _headerLimit)
+      if (request.size() > _headerLimit)
         return Received::TooLarge;
       if (request.find("\r\n\r\n", searched) != std::string::npos)
         return Received::Complete;
@@ -521,7 +526,7 @@ private:
 
 //====================================================== main
 template <typename T>
-T number(const std::string &option, const std::string &value, T min, T max) {
+T number(const std::string &source, const std::string &value, T min, T max) {
   if (!value.empty() && value.find_first_not_of("0123456789") == std::string::npos)
     try {
       auto n = std::stoull(value);
@@ -529,22 +534,70 @@ T number(const std::string &option, const std::string &value, T min, T max) {
         return static_cast<T>(n);
     } catch (const std::out_of_range &) {
     }
-  throw InvalidValue(option, value);
+  throw InvalidValue(source, value);
+}
+
+// an environment variable sets the default of its option; unset or empty,
+// the built-in default applies
+std::string variable(const string_map &environment, const std::string &name,
+                     const std::string &fallback) {
+  auto it = environment.find(name);
+  return it == environment.end() || it->second.empty() ? fallback : it->second;
+}
+
+// the variables that reach the browser: only the listed ones, none without a list
+string_map shown(const string_map &environment,
+                 const std::optional<string_vector> &listed) {
+  string_map result;
+  if (listed)
+    for (const auto &name : *listed)
+      if (auto it = environment.find(name); it != environment.end())
+        result.insert(*it);
+  return result;
 }
 
 int main(int argc, char *argv[], char *envp[]) try {
-  uint16_t port(8080);
-  std::string root(std::filesystem::current_path());
-  std::string envPath("/env");
-  size_t headerLimit(0);
-  uint32_t timeoutSec(0);
-  string_map envVars;
-  // only the variables listed with -e reach the browser; without -e, none
-  bool listed(false);
+  string_map environment;
   for (; *envp; ++envp) {
     const std::string e(*envp);
-    envVars[e.substr(0, e.find('='))] = e.substr(e.find('=') + 1);
+    environment[e.substr(0, e.find('='))] = e.substr(e.find('=') + 1);
   }
+  std::string root(variable(environment, "ROOT",
+                            std::filesystem::current_path()));
+  // an empty ENV_PREFIX switches /env off, as -p '' does
+  std::string envPath(environment.count("ENV_PREFIX")
+                          ? environment["ENV_PREFIX"]
+                          : "/env");
+  // a number from a variable is checked only when no option replaces it
+  std::optional<uint16_t> portOption;
+  std::optional<size_t> limitOption;
+  std::optional<uint32_t> timeoutOption;
+  auto port = [&]() {
+    return portOption ? *portOption
+                      : number<uint16_t>("variable PORT",
+                                         variable(environment, "PORT", "8080"),
+                                         1, UINT16_MAX);
+  };
+  auto headerLimit = [&]() {
+    return limitOption
+               ? *limitOption
+               : number<size_t>("variable HEADER_LIMIT",
+                                variable(environment, "HEADER_LIMIT", "0"), 0,
+                                SIZE_MAX);
+  };
+  // poll() takes the timeout in milliseconds as int
+  auto timeoutSec = [&]() {
+    return timeoutOption
+               ? *timeoutOption
+               : number<uint32_t>("variable TIMEOUT",
+                                  variable(environment, "TIMEOUT", "0"), 0,
+                                  INT_MAX / 1000);
+  };
+  std::optional<string_vector> listed;
+  if (const std::string list(variable(environment, "ENV_LIST", "")); !list.empty())
+    listed = split(list);
+  // the first -e replaces ENV_LIST, every further -e narrows the list
+  bool listedByOption(false);
   string_vector args(argv, argv + argc);
   for (auto it(args.begin()); ++it != args.end();) {
     const std::string &option(*it);
@@ -557,58 +610,61 @@ int main(int argc, char *argv[], char *envp[]) try {
       std::cout << "Usage: " << argv[0] << " [OPTIONS]\n\n"
                 << "  OPTIONS:\n\n"
                 << "    -h, --help                print this help message\n"
-                << "    --port <port>             port to listen on\n"
-                << "    -r, --root <directory>    root directory to serve\n"
+                << "    --port <port>             port to listen on [PORT]\n"
+                << "    -r, --root <directory>    root directory to serve "
+                   "[ROOT]\n"
                 << "    -p, --prefix <prefix>     path prefix to download "
-                   "environment\n"
+                   "environment [ENV_PREFIX]\n"
                 << "    -e, --env <env1,env2,...> list of allowed environment "
-                   "variables (none without -e)\n"
+                   "variables (none without -e) [ENV_LIST]\n"
                 << "    -l, --limit <bytes>       max header bytes (0 = "
-                   "unlimited)\n"
+                   "unlimited, at most 1MB) [HEADER_LIMIT]\n"
                 << "    -t, --timeout <seconds>   request timeout (0 = "
-                   "unlimited)\n"
+                   "unlimited) [TIMEOUT]\n"
                 << "    -c, --current             print current "
-                   "configuration\n\n";
+                   "configuration\n\n"
+                << "  The environment variable in brackets sets the default "
+                   "of its option;\n"
+                << "  the option wins.\n\n";
       return 0;
     } else if (option == "-c" || option == "--current") {
-      std::cout << "port:   " << port << "\n"
+      std::cout << "port:   " << port() << "\n"
                 << "root:   " << root << "\n"
                 << "prefix: " << envPath << "\n"
                 << "env:    "
-                << (listed ? join(keys(envVars), "\n        ") : "") << "\n"
-                << "limit:  " << headerLimit << "\n"
-                << "timeout: " << timeoutSec << "\n\n";
+                << join(keys(shown(environment, listed)), "\n        ") << "\n"
+                << "limit:  " << headerLimit() << "\n"
+                << "timeout: " << timeoutSec() << "\n\n";
       return 0;
     } else if (option == "--port")
-      port = number<uint16_t>(option, value(), 1, UINT16_MAX);
+      portOption = number<uint16_t>("option " + option, value(), 1, UINT16_MAX);
     else if (option == "-r" || option == "--root")
       root = value();
     else if (option == "-p" || option == "--prefix")
       envPath = value();
     else if (option == "-e" || option == "--env") {
       string_vector v(split(value()));
-      for (auto envIt = envVars.begin(); envIt != envVars.end();) {
-        if (std::find(v.begin(), v.end(), envIt->first) == v.end())
-          envIt = envVars.erase(envIt);
-        else
-          ++envIt;
-      }
-      listed = true;
+      if (listedByOption)
+        std::erase_if(*listed, [&](const std::string &name) {
+          return std::find(v.begin(), v.end(), name) == v.end();
+        });
+      else
+        listed = v;
+      listedByOption = true;
     } else if (option == "-l" || option == "--limit")
-      headerLimit = number<size_t>(option, value(), 0, SIZE_MAX);
+      limitOption = number<size_t>("option " + option, value(), 0, SIZE_MAX);
     else if (option == "-t" || option == "--timeout")
-      // poll() takes the timeout in milliseconds as int
-      timeoutSec = number<uint32_t>(option, value(), 0, INT_MAX / 1000);
+      timeoutOption =
+          number<uint32_t>("option " + option, value(), 0, INT_MAX / 1000);
     else
       throw UnknownOption(option);
   }
-  if (!listed)
-    envVars.clear();
 
   // a client that leaves while its answer is sent must not end the server
   std::signal(SIGPIPE, SIG_IGN);
-  HandleHTTP clientHandler(root, envPath, envVars, headerLimit, timeoutSec);
-  SocketServer(clientHandler, port).run();
+  HandleHTTP clientHandler(root, envPath, shown(environment, listed),
+                           headerLimit(), timeoutSec());
+  SocketServer(clientHandler, port()).run();
 
 } catch (const std::exception &x) {
   std::cerr << "Error: " << x.what() << "\n";

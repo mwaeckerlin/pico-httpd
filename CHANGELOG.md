@@ -1,5 +1,10 @@
 # Changelog
 
+- 2026-11-27 **1.1.2**
+    - With `-l 0`, the default, a request header of more than 1MB answers 431, so one connection that sends a header line without end no longer fills the memory of the container
+    - Every option takes its default from an environment variable: `PORT`, `ROOT`, `ENV_PREFIX`, `ENV_LIST`, `HEADER_LIMIT` and `TIMEOUT`; an option on the command line wins
+    - The image sets `ROOT=/app` instead of passing `-r /app` in its entrypoint, so `ROOT` can move the root directory; an image that passes `-r` keeps working
+
 - 2026-11-21 **1.1.1**
     - The server is written anew in the same form: one C++ file, one thread per connection, the same options
     - Without `-e`, `/env` answers the empty object `{}`; version 1.1.0 delivered every variable of the container, the ones an operator passes as secrets included, so an image that relies on that lists its variables with `-e`

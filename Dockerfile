@@ -6,5 +6,6 @@ RUN strip -s -R .comment -R .gnu.version --strip-unneeded pico-httpd
 
 FROM mwaeckerlin/scratch AS pico-httpd
 ENV CONTAINERNAME="pico-httpd"
+ENV ROOT="/app"
 COPY --from=build pico-httpd /usr/bin/pico-httpd
-ENTRYPOINT [ "/usr/bin/pico-httpd", "-r", "/app" ]
+ENTRYPOINT [ "/usr/bin/pico-httpd" ]

@@ -15,7 +15,7 @@ trap cleanup EXIT
 cleanup
 docker compose -f "$COMPOSE" build --quiet
 docker compose -f "$COMPOSE" --profile tester build --quiet tester
-docker compose -f "$COMPOSE" up -d pico-httpd pico-prefix pico-noenv pico-limits > /dev/null 2>&1
+docker compose -f "$COMPOSE" up -d pico-httpd pico-prefix pico-noenv pico-limits pico-variables > /dev/null 2>&1
 EXIT=0
 docker compose -f "$COMPOSE" run --rm tester || EXIT=$?
 if [[ ${EXIT} -ne 0 ]]; then

@@ -5,7 +5,7 @@
 | Subject | Image `mwaeckerlin/pico-httpd` and its build |
 | Reader | Administrator, developer |
 | Basis | Source, [FEATURES.md](FEATURES.md) and [TESTS.md](TESTS.md) of this repository |
-| Date | 2026-11-21 |
+| Date | 2026-11-24 |
 
 ## 1. Introduction and Goals
 
@@ -13,7 +13,7 @@ The image is a minimal web server for the static files of a single page applicat
 
 ### 1.1 Requirements overview
 
-`GET` delivers the files below `/app` with the content type of their extension (F1), `/env` delivers the environment variables listed with `-e` as JSON (F2), every other method answers 501 (F3), a path outside `/app` answers 403 (F4), `-l` and `-t` limit size and duration of a request (F5), and the command line has help and a print of the configuration (F6). The image is [headless](#headless) (F7), published for amd64 and arm64 (F8), and its compose file publishes the port on every address of the host unless `BIND_ADDRESS` names one (F9).
+`GET` delivers the files below `/app` with the content type of their extension (F1), `/env` delivers the environment variables listed with `-e` as JSON (F2), every other method answers 501 (F3), a path outside `/app` answers 403 (F4), `-l` and `-t` limit size and duration of a request (F5), the command line has help and a print of the configuration (F6), and every option takes its default from an environment variable (F10). The image is [headless](#headless) (F7), published for amd64 and arm64 (F8), and its compose file publishes the port on every address of the host unless `BIND_ADDRESS` names one (F9).
 
 ### 1.2 Quality goals
 
@@ -83,6 +83,7 @@ image --> base : docker pull
 | `/app` | files of the application | in | F1, F4 |
 | `/env` or the path of `-p` | JSON of the listed variables | out | F2 |
 | Command line | options of F6 | in | F2, F5, F6 |
+| Environment | `PORT`, `ROOT`, `ENV_PREFIX`, `ENV_LIST`, `HEADER_LIMIT`, `TIMEOUT` as defaults of the options | in | F10 |
 
 ## 4. Solution Strategy
 
@@ -134,11 +135,11 @@ The runs below are the ones the e2e tests walk.
 
 ### 6.1 Start
 
-`main` reads the environment and the options, refuses an unknown option with exit code 1, and starts the server on the root directory, `/app` in the image.
+`main` reads the environment, takes the defaults of the options from its variables, reads the options, which win over the variables, refuses an unknown option or an invalid value with exit code 1, and starts the server on the root directory, `/app` in the image through `ROOT`.
 
 ### 6.2 Request
 
-1. The thread reads until the end of the request header; more than `-l` bytes answer 431, an incomplete request after `-t` seconds answers 408.
+1. The thread reads until the end of the request header; more than `-l` bytes answer 431, with `-l 0` more than 1MB; an incomplete request after `-t` seconds answers 408.
 2. A request line without method, path and version answers 400, another method than `GET` 501.
 3. `GET` on the path of `-p` answers the listed variables as JSON.
 4. Every other `GET` answers the file below the root directory, a path ending in `/` its `index.html`, a directory without `/` 301, a path outside 403 and a missing file 404.
@@ -196,11 +197,11 @@ The concepts below apply to every building block.
 
 ### 8.1 Security
 
-A path is resolved and compared with the root directory before a file is read (F4). The variables of `/env` are what the browser receives, so only the variables listed with `-e` reach it; without `-e`, `/env` answers `{}` (F2).
+A path is resolved and compared with the root directory before a file is read (F4). A request header of more than 1MB answers 431 also with `-l 0`, so one connection cannot fill the memory of the container (F5). The variables of `/env` are what the browser receives, so only the variables listed with `-e` reach it; without `-e`, `/env` answers `{}` (F2).
 
 ### 8.2 Tests
 
-`npm test` runs the docs contract, the compose contract, the image contract, the options contract and the e2e suite of `tests/run-e2e.sh`, in which a Python client asks four servers for files, the environment, the limits and the refusals. [TESTS.md](TESTS.md) lists every test with its feature.
+`npm test` runs the docs contract, the compose contract, the image contract, the options contract and the e2e suite of `tests/run-e2e.sh`, in which a Python client asks five servers for files, the environment, the limits and the refusals. [TESTS.md](TESTS.md) lists every test with its feature.
 
 ## 9. Architecture Decisions
 
@@ -224,15 +225,11 @@ The scenarios below are measured by the tests named.
 
 ## 11. Risks and Technical Debt
 
-The items below are open in [TODO.md](TODO.md).
+The item below follows from a design decision and stays.
 
-### 11.1 Options on the command line
+### 11.1 Generic variable names
 
-The settings are options of the command line; the family sets the choices of an operator as environment variables.
-
-### 11.2 Request without a limit
-
-With the default `-l 0`, the server keeps every byte of a request until the request ends, so a single client that sends a header line without end fills the memory of the container.
+`PORT`, `ROOT` and `TIMEOUT` are short names that another program in the same container can also use; an image that sets one of them for another purpose changes the server, so such an image passes the option instead, which wins.
 
 ## 12. Glossary
 

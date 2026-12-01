@@ -25,6 +25,7 @@ The stack serves the files of `tests/e2e/app` and a generated file `big.bin` of 
 - **F4** encoded_path_outside_root_answers_403 — `/%2e%2e/%2e%2e/etc/passwd` answers 403 without the content of the file.
 - **F4** error_answer_carries_no_request_text — the 404 for `/<script>alert(1)</script>.html` contains no `<script>` (regression: the status line and the HTML body repeated the path).
 - **F5** header_limit_answers_431 — a request of more than 200 bytes answers 431 on a server with `-l 200`.
+- **F5** body_received_with_header_is_not_counted_against_header_limit — a `POST` with a header of less than 200 bytes and a body of 300 bytes in the same packet answers 501 on a server with `-l 200` (regression: header and body together exceeded the limit and answered 431).
 - **F5** unlimited_request_is_capped_at_1_mb — on the server `pico-httpd` without `-l`, a request of 1MB less 1kB answers 200 and one of 1MB and 1kB answers 431 (regression: without `-l`, the server kept every byte of a request without end, so one client filled the memory of the container).
 - **F5** incomplete_request_answers_408 — a request without its end answers 408 after the two seconds of `-t 2`.
 - **F5** complete_request_answered_before_the_timeout — a complete request on the same server answers 200 in less than 1.5 seconds (regression: the server read until the timeout and answered every request 408).
@@ -44,6 +45,13 @@ The stack serves the files of `tests/e2e/app` and a generated file `big.bin` of 
 
 - **F9** docker-compose_ports_bind_address, selftest_fixed_address_detected — every port published in `docker-compose.yml` starts with `${BIND_ADDRESS:+${BIND_ADDRESS:-}:}`, and an entry without it or with a fixed default address is detected.
 - **F9** docker-compose_rendered_every_address, docker-compose_renders_without_warning, docker-compose_rendered_bind_address — `docker compose config` renders without a warning, and it renders every port of `docker-compose.yml` without a host address when `BIND_ADDRESS` is unset or empty, which Docker publishes on every IPv4 and IPv6 address, and with exactly the address that `BIND_ADDRESS` names when it is set.
+
+## Runner contract (`tests/runner-contract.sh`)
+
+Covers the runner `tests/run-e2e.sh`, no feature of the server. A fake `docker` first in the PATH records the calls.
+
+- failed_build_stops_the_run, failed_start_stops_the_run — a failing `build` or `up` ends the run with a non-zero status before `up` or `run` (regression: both were ignored and the tests ran on an older image).
+- failed_client_gives_its_exit_status, successful_steps_run_the_client — a failing client ends the run with its own status, and without a failure the client runs.
 
 ## Image contract
 

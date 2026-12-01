@@ -1,4 +1,6 @@
-# Changelog
+- 2026-12-01 **1.1.3**
+    - Only the request header counts against the header limit: a body received together with a short header is no longer answered `431` and gets the `501` of its method
+    - The end-to-end runner stops on a failed build or start and starts the servers only from the images it built; `npm test` proves this with `tests/runner-contract.sh`
 
 - 2026-11-27 **1.1.2**
     - With `-l 0`, the default, a request header of more than 1MB answers 431, so one connection that sends a header line without end no longer fills the memory of the container

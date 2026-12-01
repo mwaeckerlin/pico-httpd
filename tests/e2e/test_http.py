@@ -184,6 +184,14 @@ check("error_answer_carries_no_request_text", answer.startswith("HTTP/1.1 404 ")
 answer = raw("pico-limits", b"GET / HTTP/1.1\r\nHost: pico-limits\r\nX-Fill: " + b"x" * 300 + b"\r\n\r\n")
 check("header_limit_answers_431", answer.startswith("HTTP/1.1 431 "), answer[:200])
 
+# F5: only the header counts against the limit, a body received with it does not
+try:
+    answer = raw("pico-limits", b"POST /index.html HTTP/1.1\r\nHost: pico-limits\r\nContent-Length: 300\r\n\r\n"
+                 + b"x" * 300)
+except OSError as error:
+    answer = repr(error)
+check("body_received_with_header_is_not_counted_against_header_limit", answer.startswith("HTTP/1.1 501 "), answer[:200])
+
 # F5: without -l, a request of up to 1MB is answered, a larger one answers 431,
 # so one client cannot fill the memory of the container
 def fill(size):

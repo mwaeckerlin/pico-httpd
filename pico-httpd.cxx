@@ -239,10 +239,12 @@ private:
       if (n == 0) // the client has sent all it will send
         return request.empty() ? Received::Closed : Received::Complete;
       request.append(buffer, static_cast<size_t>(n));
+      const size_t terminator = request.find("\r\n\r\n", searched);
+      if (terminator != std::string::npos)
+        return terminator + 4 > _headerLimit ? Received::TooLarge
+                                             : Received::Complete;
       if (request.size() > _headerLimit)
         return Received::TooLarge;
-      if (request.find("\r\n\r\n", searched) != std::string::npos)
-        return Received::Complete;
       searched = request.size() < 3 ? 0 : request.size() - 3;
     }
   }

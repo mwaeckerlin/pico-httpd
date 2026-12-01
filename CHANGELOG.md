@@ -1,3 +1,13 @@
+- 2026-12-01 **1.1.4**
+    - Interrupted image and option checks retain their interruption status and clean up their private image before releasing the checkout lock.
+    - Test cleanup also verifies ownership of idle volumes and networks. Resources without matching ownership are retained and make the test run fail.
+    - Publication diagrams show the run-specific architecture tags and explain that these staging tags remain in the registry. Runtime tags keep their existing names.
+    - Test runners use private image tags and ownership-checked stacks, preserve foreign resources and report cleanup failures. The HTTP test client runs without root; existing runner failure checks remain active.
+    - Interpreter absence is accepted only on Docker exit `127`; failed probes no longer pass the headless contract.
+    - Command help explains that zero uses the 1MB default and positive values select the request-header limit.
+    - Command help explains `ENV_LIST` as the default allowlist, the first `-e` override and the intersection of further `-e` options.
+    - The guide explains static frontend deployment, public environment settings and HTTP error responses in separate sections.
+
 - 2026-12-01 **1.1.3**
     - Only the request header counts against the header limit: a body received together with a short header is no longer answered `431` and gets the `501` of its method
     - The end-to-end runner stops on a failed build or start and starts the servers only from the images it built; `npm test` proves this with `tests/runner-contract.sh`

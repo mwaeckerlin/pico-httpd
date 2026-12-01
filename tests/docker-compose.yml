@@ -1,10 +1,18 @@
 # E2E stack for mwaeckerlin/pico-httpd: the server under test on the files of
 # tests/e2e/app, four more servers with other options or variables, and a client that
 # speaks HTTP with Python's http.client and raw sockets.
-name: pico-httpd-e2e
+# The project name comes from tests/run-e2e.sh (COMPOSE_PROJECT_NAME), one per
+# checkout. The machine queue attributes the containers to the run that started
+# them, and the runner removes only a stack whose containers carry its owner.
+x-labels: &labels
+  claude.machine-run: ${PACTA_LOCK_HOLDER_MACHINE:-}
+  pico-httpd.e2e-owner: ${E2E_OWNER:?run the stack through tests/run-e2e.sh}
 
 x-server: &server
-  image: mwaeckerlin/pico-httpd
+  labels: *labels
+  # built by the service pico-httpd under the tag of this checkout
+  image: ${E2E_IMAGE:?run the stack through tests/run-e2e.sh}
+  pull_policy: never
   depends_on:
     test-files:
       condition: service_completed_successfully
@@ -17,12 +25,15 @@ services:
   # image, so no host directory is mounted; big.bin is larger than the
   # socket buffers, so its answer is still being sent when a client leaves
   test-files:
+    labels: *labels
     build:
       context: e2e/app
       dockerfile_inline: |
         FROM mwaeckerlin/very-base
         COPY . /app/
         RUN dd if=/dev/zero of=/app/big.bin bs=1048576 count=8
+        RUN $$ALLOW_USER /app
+        USER $${RUN_USER}
     command: ["true"]
     volumes:
       - app:/app
@@ -77,6 +88,7 @@ services:
       OTHER: not-listed
 
   tester:
+    labels: *labels
     build:
       context: e2e
     profiles:
@@ -88,5 +100,12 @@ services:
       - pico-limits
       - pico-variables
 
+# the volume and the default network carry the labels of the services, so the
+# runner can tell before the removal that they belong to this checkout
+networks:
+  default:
+    labels: *labels
+
 volumes:
   app:
+    labels: *labels

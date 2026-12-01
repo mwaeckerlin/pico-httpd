@@ -13,7 +13,7 @@ The image is a minimal web server for the static files of a single page applicat
 
 ### 1.1 Requirements overview
 
-`GET` delivers the files below `/app` with the content type of their extension (F1), `/env` delivers the environment variables listed with `-e` as JSON (F2), every other method answers 501 (F3), a path outside `/app` answers 403 (F4), `-l` and `-t` limit size and duration of a request (F5), the command line has help and a print of the configuration (F6), and every option takes its default from an environment variable (F10). The image is [headless](#headless) (F7), published for amd64 and arm64 (F8), and its compose file publishes the port on every address of the host unless `BIND_ADDRESS` names one (F9).
+`GET` delivers files below `/app` with the content type of their extension (F1). `/env` returns variables allowed by `-e` or `ENV_LIST` as JSON (F2). Other methods receive 501 (F3), paths outside `/app` receive 403 (F4), and `-l` and `-t` limit request headers and duration (F5). The command line provides help and a configuration printout (F6); options take their defaults from environment variables (F10). The image is [headless](#headless) (F7), published for amd64 and arm64 (F8), and publishes its port on every host address unless `BIND_ADDRESS` selects one (F9).
 
 ### 1.2 Quality goals
 
@@ -87,10 +87,10 @@ image --> base : docker pull
 
 ## 4. Solution Strategy
 
-- One thread per connection reads the request up to its end, at most `-l` bytes and `-t` seconds, and answers it; without `-t` it waits until the request is complete.
+- One thread per connection reads the request headers within the effective `-l` limit and the `-t` deadline, then answers the request. Without `-t`, it waits until the headers are complete.
 - The requested path loses its query string, is decoded, resolved below the root directory and refused unless it stays inside.
 - A file is sent with `sendfile` straight from the disk; a client that closes early ends only its own thread, because the server ignores `SIGPIPE`.
-- The environment is read once at start, filtered to the variables of `-e`, to none without `-e`, and turned into JSON.
+- The environment is read at startup and filtered through `ENV_LIST` or `-e`. Without a configured list, the JSON response contains no variables.
 
 ## 5. Building Block View
 
@@ -152,6 +152,8 @@ The workflow file is the same as in every image of the family.
 
 A push to `master`, a manual start and the hourly check start `.github/workflows/docker.yml`, which calls the reusable workflow `docker-image.yml` of `mwaeckerlin/scratch`. The workflow builds every image of the compose file on one runner of the [source hosting and CI](#source-hosting) per architecture, amd64 and arm64, runs `npm test` there, pushes the tested image under an architecture tag to the [container registry](#container-registry) and then joins the architectures under the tags `latest`, `YYYYMMDD`, `<version>` and `<version>-YYYYMMDD`, the version read from `package.json`. The hourly check builds only when a parent image or a download changed, or when the published image is a week old.
 
+Architecture tags include the GitHub run ID: `latest-run<run-id>-amd64` and `latest-run<run-id>-arm64`. Other image variants use the same pattern. These staging tags remain in the registry after publication; the published runtime tags keep their existing names.
+
 ![Build and publication](architecture-deployment.svg)
 
 <details>
@@ -173,9 +175,9 @@ package "Container registry" {
 }
 src --> wf : push to master,\nhourly check
 wf --> amd64 : build, npm test
-amd64 --> img : latest-amd64
+amd64 --> img : latest-run<run-id>-amd64
 wf --> arm64 : build, npm test
-arm64 --> img : latest-arm64
+arm64 --> img : latest-run<run-id>-arm64
 @enduml
 ```
 
@@ -189,7 +191,7 @@ arm64 --> img : latest-arm64
 | Volume | none; the application image carries `/app` |
 | User | `somebody` of the [runtime base](#runtime-base) |
 | Network | the network of the browser or of a reverse proxy in front |
-| Secret | none; without `-e`, `/env` answers `{}` |
+| Public environment values | only variables allowed by `ENV_LIST` or `-e`; without a list, `/env` returns `{}` |
 
 ## 8. Cross-cutting Concepts
 
@@ -197,7 +199,7 @@ The concepts below apply to every building block.
 
 ### 8.1 Security
 
-A path is resolved and compared with the root directory before a file is read (F4). A request header of more than 1MB answers 431 also with `-l 0`, so one connection cannot fill the memory of the container (F5). The variables of `/env` are what the browser receives, so only the variables listed with `-e` reach it; without `-e`, `/env` answers `{}` (F2).
+A path is resolved and compared with the root directory before a file is read (F4). A header exceeding the effective limit receives 431 (F5). With `-l 0`, the default, that limit is 1MB; a positive `-l` or `HEADER_LIMIT` supplies its own limit and can exceed 1MB. Only variables allowed by `ENV_LIST` or `-e` reach the browser through `/env`; without a list, the endpoint returns `{}` (F2).
 
 ### 8.2 Tests
 

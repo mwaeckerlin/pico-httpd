@@ -29,20 +29,22 @@ else
     fi
 
     CURRENT=$(docker run --rm --pull=never -e APP_URL=x "${IMAGE}" --port 9000 -p /settings -e APP_URL -l 4096 -t 30 -c 2>&1)
-    if [[ "${CURRENT}" == *"port:   9000"* && "${CURRENT}" == *"root:   /app"* && "${CURRENT}" == *"prefix: /settings"* \
+    CODE=$?
+    if [[ ${CODE} -eq 0 && "${CURRENT}" == *"port:   9000"* && "${CURRENT}" == *"root:   /app"* && "${CURRENT}" == *"prefix: /settings"* \
           && "${CURRENT}" == *"env:    APP_URL"* && "${CURRENT}" == *"limit:  4096"* && "${CURRENT}" == *"timeout: 30"* ]]; then
         _pass "current_prints_the_configuration"
     else
-        _fail "current_prints_the_configuration" "${CURRENT}"
+        _fail "current_prints_the_configuration" "exit ${CODE}: ${CURRENT}"
     fi
 
     # without -e no variable is listed, also when the container has one
     DEFAULTS=$(docker run --rm --pull=never -e APP_SECRET=x "${IMAGE}" -c 2>&1)
-    if [[ "${DEFAULTS}" == *"port:   8080"* && "${DEFAULTS}" == *"prefix: /env"* && "${DEFAULTS}" == *$'env:    \nlimit:  0'* \
+    CODE=$?
+    if [[ ${CODE} -eq 0 && "${DEFAULTS}" == *"port:   8080"* && "${DEFAULTS}" == *"prefix: /env"* && "${DEFAULTS}" == *$'env:    \nlimit:  0'* \
           && "${DEFAULTS}" == *"timeout: 0"* && "${DEFAULTS}" != *"APP_SECRET"* ]]; then
         _pass "current_prints_the_defaults"
     else
-        _fail "current_prints_the_defaults" "${DEFAULTS}"
+        _fail "current_prints_the_defaults" "exit ${CODE}: ${DEFAULTS}"
     fi
 
     # every option takes its default from an environment variable
@@ -50,22 +52,25 @@ else
                -e HEADER_LIMIT=2048 -e TIMEOUT=5)
     # and an option wins over its variable, -e replaces the list of ENV_LIST
     FROM_ENV=$(docker run --rm --pull=never "${VARIABLES[@]}" "${IMAGE}" -c 2>&1)
+    CODE=$?
     OVERRIDE=$(docker run --rm --pull=never "${VARIABLES[@]}" "${IMAGE}" --port 9002 -r /www -p /p -e OTHER -l 100 -t 7 -c 2>&1)
-    if [[ "${FROM_ENV}" == *"port:   9001"* && "${FROM_ENV}" == *"root:   /srv"* && "${FROM_ENV}" == *"prefix: /cfg"* \
+    CODE_OVERRIDE=$?
+    if [[ ${CODE} -eq 0 && ${CODE_OVERRIDE} -eq 0 && "${FROM_ENV}" == *"port:   9001"* && "${FROM_ENV}" == *"root:   /srv"* && "${FROM_ENV}" == *"prefix: /cfg"* \
           && "${FROM_ENV}" == *$'env:    APP_URL\nlimit:  2048'* && "${FROM_ENV}" == *"timeout: 5"* \
           && "${OVERRIDE}" == *"port:   9002"* && "${OVERRIDE}" == *"root:   /www"* && "${OVERRIDE}" == *"prefix: /p"* \
           && "${OVERRIDE}" == *$'env:    OTHER\nlimit:  100'* && "${OVERRIDE}" == *"timeout: 7"* ]]; then
         _pass "variables_set_the_defaults_options_win"
     else
-        _fail "variables_set_the_defaults_options_win" "${FROM_ENV} / ${OVERRIDE}"
+        _fail "variables_set_the_defaults_options_win" "exit ${CODE} / ${CODE_OVERRIDE}: ${FROM_ENV} / ${OVERRIDE}"
     fi
 
     # an empty ENV_PREFIX switches /env off like -p '', an empty PORT takes the default
     EMPTY=$(docker run --rm --pull=never -e ENV_PREFIX= -e PORT= "${IMAGE}" -c 2>&1)
-    if [[ "${EMPTY}" == *$'prefix: \nenv:'* && "${EMPTY}" == *"port:   8080"* ]]; then
+    CODE=$?
+    if [[ ${CODE} -eq 0 && "${EMPTY}" == *$'prefix: \nenv:'* && "${EMPTY}" == *"port:   8080"* ]]; then
         _pass "empty_variables"
     else
-        _fail "empty_variables" "${EMPTY}"
+        _fail "empty_variables" "exit ${CODE}: ${EMPTY}"
     fi
 
     for SETTING in PORT=abc HEADER_LIMIT=-1 TIMEOUT=abc; do

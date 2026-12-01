@@ -16,7 +16,10 @@ STACK=pico-httpd-e2e
 RUNNERS=(run-e2e.sh)
 # the images of tests/images.sh run and the tags the contract receives
 IMAGE_NAMES=()
-EXPECTED_ARGS="pico-httpd-e2e:${OWNER} "
+OWN_TAG="${STACK}:${OWNER}"
+EXPECTED_ARGS="${OWN_TAG} "
+# a tag of the same family that another checkout owns
+FOREIGN_TAG="${STACK}:ffffffff"
 # the files of the test stack: no tag of the product image may stay in them
 STACK_FILES=("${ROOT}/tests/docker-compose.yml")
 
@@ -89,11 +92,26 @@ if [[ "$1 $2" == "image ls" ]]; then
             ;;
     esac
 fi
+# a removal marks its start in FAKE_RM_STARTED and waits for FAKE_RM_RELEASE,
+# so a case can act while it runs; bounded to 20 seconds
+if [[ "$1 $2" == "image rm" && -n "${FAKE_RM_STARTED:-}" ]]; then
+    : > "${FAKE_RM_STARTED}"
+    for _ in $(seq 200); do
+        if [[ -e "${FAKE_RM_RELEASE}" ]]; then
+            break
+        fi
+        sleep 0.1
+    done
+fi
 if [[ "$1 $2" == "image rm" && -n "${FAKE_STATE:-}" ]]; then
     rm -f "${FAKE_STATE}/${3//[:\/]/_}"
 fi
-# a build takes FAKE_BUILD_SLEEP seconds and creates the images of the stack
+# a build takes FAKE_BUILD_SLEEP seconds and creates the images of the stack,
+# at its end or, with FAKE_BUILD_TAGS_FIRST, before it sleeps
 if [[ "$1" == compose && " $* " == *" build "* ]]; then
+    if [[ -n "${FAKE_BUILD_TAGS_FIRST:-}" && -n "${FAKE_STATE:-}" ]]; then
+        : > "${FAKE_STATE}/${E2E_IMAGE//[:\/]/_}"
+    fi
     if [[ -n "${FAKE_BUILD_SLEEP:-}" ]]; then
         sleep "${FAKE_BUILD_SLEEP}"
     fi
@@ -256,17 +274,51 @@ _images() {
     OUTPUT=$(FAKE_PS=own FAKE_RM="${2:-}" FAKE_LS="${3:-}" bash "${ROOT}/tests/images.sh" run "$1" "${IMAGE_NAMES[@]}" 2>&1)
     STATUS=$?
 }
+# the fake log holds one lookup and one `image rm` per image, and both name
+# exactly the tag of this checkout
+_removes_exactly_the_own_tag() {
+    local lookups
+    lookups=$(grep -c '^image ls ' "${FAKE_DOCKER_LOG}")
+    [[ ${lookups} -ge 1 && ${lookups} -eq $(grep -c -F "reference=${OWN_TAG} [" "${FAKE_DOCKER_LOG}") ]] \
+        && [[ $(grep -c '^image rm ' "${FAKE_DOCKER_LOG}") -eq 1 ]] \
+        && grep -q -x -F "image rm ${OWN_TAG} [project=${STACK}-${OWNER}]" "${FAKE_DOCKER_LOG}"
+}
 _images ok
 if [[ ${STATUS} -eq 0 && "$(< "${FAKE_ARGS}")" == "${EXPECTED_ARGS}" ]] && grep -q '^compose .* build ' "${FAKE_DOCKER_LOG}" && grep -q '^image rm ' "${FAKE_DOCKER_LOG}"; then
     _pass "images_run_builds_checks_and_removes_the_images_of_this_checkout"
 else
     _fail "images_run_builds_checks_and_removes_the_images_of_this_checkout" "exit ${STATUS}, args «$(< "${FAKE_ARGS}")»: ${OUTPUT: -300}; $(cat "${FAKE_DOCKER_LOG}")"
 fi
+if [[ ${STATUS} -eq 0 ]] && _removes_exactly_the_own_tag; then
+    _pass "images_run_removes_exactly_the_tag_of_this_checkout"
+else
+    _fail "images_run_removes_exactly_the_tag_of_this_checkout" "exit ${STATUS}: $(cat "${FAKE_DOCKER_LOG}")"
+fi
 _images red
 if [[ ${STATUS} -eq 7 ]] && grep -q '^image rm ' "${FAKE_DOCKER_LOG}"; then
     _pass "images_run_keeps_the_status_of_a_failed_contract_and_removes_the_images"
 else
     _fail "images_run_keeps_the_status_of_a_failed_contract_and_removes_the_images" "exit ${STATUS}: ${OUTPUT: -300}; $(cat "${FAKE_DOCKER_LOG}")"
+fi
+if [[ ${STATUS} -eq 7 ]] && _removes_exactly_the_own_tag; then
+    _pass "images_run_with_a_failed_contract_removes_exactly_the_tag_of_this_checkout"
+else
+    _fail "images_run_with_a_failed_contract_removes_exactly_the_tag_of_this_checkout" "exit ${STATUS}: $(cat "${FAKE_DOCKER_LOG}")"
+fi
+# a tag of the same family that exists in the fake beside the own one is
+# neither looked up nor removed
+rm -rf "${WORK}/state"
+mkdir "${WORK}/state"
+: > "${WORK}/state/${FOREIGN_TAG//[:\/]/_}"
+: > "${FAKE_DOCKER_LOG}"
+OUTPUT=$(FAKE_PS=own FAKE_STATE="${WORK}/state" bash "${ROOT}/tests/images.sh" run ok 2>&1)
+STATUS=$?
+LEFT=$(ls -A "${WORK}/state")
+if [[ ${STATUS} -eq 0 && "${LEFT}" == "${FOREIGN_TAG//[:\/]/_}" ]] && ! grep -q -F "${FOREIGN_TAG}" "${FAKE_DOCKER_LOG}" \
+    && _removes_exactly_the_own_tag; then
+    _pass "images_run_neither_looks_up_nor_removes_a_foreign_tag_of_the_family"
+else
+    _fail "images_run_neither_looks_up_nor_removes_a_foreign_tag_of_the_family" "exit ${STATUS}, left «${LEFT}»: ${OUTPUT: -300}; $(cat "${FAKE_DOCKER_LOG}")"
 fi
 _images ok fail
 if [[ ${STATUS} -ne 0 && "${OUTPUT}" == *"could not be removed"* ]]; then
@@ -432,12 +484,12 @@ fi
 # are removed under the lock, and the status stays the one of the signal
 printf '#!/usr/bin/env bash\nsleep 1\n' > "${WORK}/contracts/slow.sh"
 _interrupt() {
-    # $1 contract, $2 seconds of the build, $3 FAKE_RM, $4 FAKE_LS, $5 root of images.sh, $6 timeout in seconds
+    # $1 contract, $2 seconds of the build, $3 FAKE_RM, $4 FAKE_LS, $5 root of images.sh, $6 timeout in seconds, $7 signal
     rm -rf "${WORK}/state"
     mkdir "${WORK}/state"
     : > "${FAKE_DOCKER_LOG}"
     OUTPUT=$(FAKE_PS=own FAKE_STATE="${WORK}/state" FAKE_BUILD_SLEEP="$2" FAKE_RM="${3:-}" FAKE_LS="${4:-}" \
-        timeout --preserve-status -s TERM "${6:-0.5}" bash "${5:-${ROOT}}/tests/images.sh" run "$1" "${IMAGE_NAMES[@]}" 2>&1)
+        timeout --preserve-status -s "${7:-TERM}" "${6:-0.5}" bash "${5:-${ROOT}}/tests/images.sh" run "$1" "${IMAGE_NAMES[@]}" 2>&1)
     STATUS=$?
     LEFT=$(ls -A "${WORK}/state")
 }
@@ -486,6 +538,64 @@ if [[ -n "${LEFT}" ]]; then
     _pass "negative_copy_without_the_traps_leaves_the_images_after_an_interrupt"
 else
     _fail "negative_copy_without_the_traps_leaves_the_images_after_an_interrupt" "exit ${STATUS}, nothing left"
+fi
+
+# INT ends the wrapper with 130 during the build and during the contract, after
+# the image of this checkout was looked up and removed; the build has tagged
+# the image before the signal arrives
+export FAKE_BUILD_TAGS_FIRST=yes
+_interrupt ok 1 "" "" "" "" INT
+unset FAKE_BUILD_TAGS_FIRST
+if [[ ${STATUS} -eq 130 && -z "${LEFT}" ]] && _removes_exactly_the_own_tag; then
+    _pass "images_run_interrupted_by_INT_during_the_build_removes_the_image_and_ends_with_130"
+else
+    _fail "images_run_interrupted_by_INT_during_the_build_removes_the_image_and_ends_with_130" "exit ${STATUS}, left «${LEFT}»: ${OUTPUT: -300}; $(cat "${FAKE_DOCKER_LOG}")"
+fi
+_interrupt slow "" "" "" "" "" INT
+if [[ ${STATUS} -eq 130 && -z "${LEFT}" ]] && _removes_exactly_the_own_tag; then
+    _pass "images_run_interrupted_by_INT_during_the_contract_removes_the_image_and_ends_with_130"
+else
+    _fail "images_run_interrupted_by_INT_during_the_contract_removes_the_image_and_ends_with_130" "exit ${STATUS}, left «${LEFT}»: ${OUTPUT: -300}; $(cat "${FAKE_DOCKER_LOG}")"
+fi
+
+# after a TERM, the lock of the checkout stays held while the image is removed,
+# and it is free once the wrapper has ended; a second process tries it with flock -n
+LOCK_FILE="${E2E_LOCK_DIR}/e2e-${STACK}.lock"
+rm -rf "${WORK}/state" "${WORK}/rm-started" "${WORK}/rm-release"
+mkdir "${WORK}/state"
+: > "${FAKE_DOCKER_LOG}"
+FAKE_PS=own FAKE_STATE="${WORK}/state" FAKE_RM_STARTED="${WORK}/rm-started" FAKE_RM_RELEASE="${WORK}/rm-release" \
+    timeout --preserve-status -s TERM 0.5 bash "${ROOT}/tests/images.sh" run slow > "${WORK}/held.out" 2>&1 &
+WRAPPER=$!
+# the removal starts once the contract of one second has ended; 20 seconds for a loaded machine
+for _ in $(seq 200); do
+    if [[ -e "${WORK}/rm-started" ]]; then
+        break
+    fi
+    sleep 0.1
+done
+STARTED=no
+if [[ -e "${WORK}/rm-started" ]]; then
+    STARTED=yes
+fi
+flock -n "${LOCK_FILE}" true
+DURING=$?
+: > "${WORK}/rm-release"
+wait "${WRAPPER}"
+STATUS=$?
+flock -n "${LOCK_FILE}" true
+AFTER=$?
+LEFT=$(ls -A "${WORK}/state")
+OUTPUT=$(< "${WORK}/held.out")
+if [[ "${STARTED}" == yes && ${DURING} -eq 1 ]]; then
+    _pass "images_run_interrupted_holds_the_lock_while_the_image_is_removed"
+else
+    _fail "images_run_interrupted_holds_the_lock_while_the_image_is_removed" "removal started: ${STARTED}, flock -n during it: ${DURING}: ${OUTPUT: -300}; $(cat "${FAKE_DOCKER_LOG}")"
+fi
+if [[ ${STATUS} -eq 143 && ${AFTER} -eq 0 && -z "${LEFT}" ]]; then
+    _pass "images_run_interrupted_frees_the_lock_after_it_ends_with_143"
+else
+    _fail "images_run_interrupted_frees_the_lock_after_it_ends_with_143" "exit ${STATUS}, flock -n after it: ${AFTER}, left «${LEFT}»: ${OUTPUT: -300}"
 fi
 
 # the lock of a stack is held: no runner of that stack touches it

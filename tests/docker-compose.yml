@@ -1,5 +1,5 @@
 # E2E stack for mwaeckerlin/pico-httpd: the server under test on the files of
-# tests/e2e/app, four more servers with other options or variables, and a client that
+# tests/e2e/app, five more servers with other options or variables, and a client that
 # speaks HTTP with Python's http.client and raw sockets.
 # The project name comes from tests/run-e2e.sh (COMPOSE_PROJECT_NAME), one per
 # checkout. The machine queue attributes the containers to the run that started
@@ -75,6 +75,11 @@ services:
     environment:
       APP_SECRET: pico-httpd-e2e-secret
 
+  # a header limit of 2MB, above the 1MB fallback of -l 0
+  pico-large-limit:
+    <<: *server
+    command: ["-l", "2097152"]
+
   # every setting from the environment, no option on the command line
   pico-variables:
     <<: *server
@@ -98,6 +103,7 @@ services:
       - pico-prefix
       - pico-noenv
       - pico-limits
+      - pico-large-limit
       - pico-variables
 
 # the volume and the default network carry the labels of the services, so the

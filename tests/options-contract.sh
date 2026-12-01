@@ -28,6 +28,38 @@ else
         _fail "help_lists_the_options" "${HELP}"
     fi
 
+    # the lines of -e and -l as pico-httpd.cxx prints them, each a whole line
+    ENV_LINE='    -e, --env <env1,env2,...> allowed variables (default ENV_LIST; first -e replaces it; later -e keeps common names) [ENV_LIST]'
+    LIMIT_LINE='    -l, --limit <bytes>       max header bytes (0 uses the 1MB default; positive values set the header limit) [HEADER_LIMIT]'
+    if [[ "${HELP}" == *$'\n'"${ENV_LINE}"$'\n'* && "${HELP}" == *$'\n'"${LIMIT_LINE}"$'\n'* ]]; then
+        _pass "help_explains_the_env_and_limit_options"
+    else
+        _fail "help_explains_the_env_and_limit_options" "${HELP}"
+    fi
+
+    # a second -e keeps the names that both lists name and drops the others
+    NARROWED=$(docker run --rm --pull=never -e APP_A=a -e APP_B=b -e APP_C=c "${IMAGE}" -e APP_A,APP_B -e APP_B,APP_C -c 2>&1)
+    CODE=$?
+    if [[ ${CODE} -eq 0 && "${NARROWED}" == *$'env:    APP_B\nlimit:'* ]]; then
+        _pass "second_env_option_keeps_a_name_of_both_lists"
+    else
+        _fail "second_env_option_keeps_a_name_of_both_lists" "exit ${CODE}: ${NARROWED}"
+    fi
+    if [[ ${CODE} -eq 0 && "${NARROWED}" == *"env:"* && "${NARROWED}" != *"APP_A"* ]]; then
+        _pass "second_env_option_drops_a_name_of_the_first_list_only"
+    else
+        _fail "second_env_option_drops_a_name_of_the_first_list_only" "exit ${CODE}: ${NARROWED}"
+    fi
+
+    # a positive header limit above the 1MB fallback is taken as given
+    LARGE=$(docker run --rm --pull=never "${IMAGE}" -l 2097152 -c 2>&1)
+    CODE=$?
+    if [[ ${CODE} -eq 0 && "${LARGE}" == *$'limit:  2097152\n'* ]]; then
+        _pass "limit_above_1_mb_is_accepted"
+    else
+        _fail "limit_above_1_mb_is_accepted" "exit ${CODE}: ${LARGE}"
+    fi
+
     CURRENT=$(docker run --rm --pull=never -e APP_URL=x "${IMAGE}" --port 9000 -p /settings -e APP_URL -l 4096 -t 30 -c 2>&1)
     CODE=$?
     if [[ ${CODE} -eq 0 && "${CURRENT}" == *"port:   9000"* && "${CURRENT}" == *"root:   /app"* && "${CURRENT}" == *"prefix: /settings"* \

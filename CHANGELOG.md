@@ -1,3 +1,8 @@
+- 2026-12-01 **1.1.5**
+    - Added option checks for the complete `-e` and `-l` help lines, repeated `-e` options and a positive header limit above 1MB.
+    - Added HTTP cases on a sixth test server with `-l 2097152`: a header above 1MB is served, and one above 2MB receives 431. The existing zero-limit fallback checks remain.
+    - Ownership checks verify the exact private image tag removed after successful and failed contracts, preserve a foreign tag, and check INT/130 and the lock held during interrupted cleanup.
+
 - 2026-12-01 **1.1.4**
     - Interrupted image and option checks retain their interruption status and clean up their private image before releasing the checkout lock.
     - Test cleanup also verifies ownership of idle volumes and networks. Resources without matching ownership are retained and make the test run fail.

@@ -11,7 +11,7 @@ import time
 
 PORT = 8080
 SERVERS = (("pico-httpd", PORT), ("pico-prefix", PORT), ("pico-noenv", PORT), ("pico-limits", PORT),
-           ("pico-variables", 8081))
+           ("pico-large-limit", PORT), ("pico-variables", 8081))
 results = []
 
 
@@ -194,16 +194,22 @@ check("body_received_with_header_is_not_counted_against_header_limit", answer.st
 
 # F5: without -l, a request of up to 1MB is answered, a larger one answers 431,
 # so one client cannot fill the memory of the container
-def fill(size):
-    head = b"GET /index.html HTTP/1.1\r\nHost: pico-httpd\r\nX-Fill: "
+def fill(size, host="pico-httpd"):
+    head = b"GET /index.html HTTP/1.1\r\nHost: " + host.encode() + b"\r\nX-Fill: "
     end = b"\r\n\r\n"
     try:
-        return raw("pico-httpd", head + b"x" * (size - len(head) - len(end)) + end)
+        return raw(host, head + b"x" * (size - len(head) - len(end)) + end)
     except OSError as error:
         return repr(error)
 below, above = fill(1024 * 1024 - 1024), fill(1024 * 1024 + 1024)
 check("unlimited_request_is_capped_at_1_mb",
       below.startswith("HTTP/1.1 200 ") and above.startswith("HTTP/1.1 431 "), (below[:100], above[:100]))
+
+# F5: a positive limit above 1MB replaces the fallback: with -l 2097152 a header
+# between 1MB and 2MB is served, and one above 2MB answers 431
+between, beyond = fill(1024 * 1024 + 1024, "pico-large-limit"), fill(2 * 1024 * 1024 + 1024, "pico-large-limit")
+check("header_between_1_mb_and_a_larger_limit_is_served", between.startswith("HTTP/1.1 200 "), between[:100])
+check("header_above_a_limit_larger_than_1_mb_answers_431", beyond.startswith("HTTP/1.1 431 "), beyond[:100])
 
 # F5: an incomplete request answers 408 once the timeout of two seconds is over
 start = time.monotonic()

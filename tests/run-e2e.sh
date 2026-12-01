@@ -18,7 +18,7 @@ stack_down || exit 1
 trap stack_exit EXIT
 "${BASE[@]}" build --quiet
 "${COMPOSE[@]}" build --quiet tester
-"${BASE[@]}" up -d --no-build --pull never pico-httpd pico-prefix pico-noenv pico-limits pico-variables
+"${BASE[@]}" up -d --no-build --pull never pico-httpd pico-prefix pico-noenv pico-limits pico-large-limit pico-variables
 EXIT=0
 "${COMPOSE[@]}" run --rm tester || EXIT=$?
 if [[ ${EXIT} -ne 0 ]]; then

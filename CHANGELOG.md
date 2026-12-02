@@ -1,3 +1,6 @@
+- 2026-12-01 **1.1.6**
+    - `npm test` no longer builds the product image before its checks, which build their own private test image; the extra build resolved the parent images again and could build the whole image a second time in the pipeline
+
 - 2026-12-01 **1.1.5**
     - Added option checks for the complete `-e` and `-l` help lines, repeated `-e` options and a positive header limit above 1MB.
     - Added HTTP cases on a sixth test server with `-l 2097152`: a header above 1MB is served, and one above 2MB receives 431. The existing zero-limit fallback checks remain.

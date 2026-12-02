@@ -122,6 +122,6 @@ npm run build
 npm test
 ```
 
-`npm test` checks the feature register ([FEATURES.md](FEATURES.md), [TESTS.md](TESTS.md)), that every published port lies on every address of the host unless `BIND_ADDRESS` names one, the headless image contract, the command line options, and an end-to-end run in which a Python client asks five servers for files, the environment, the limits and the refusals (`tests/e2e/`). The image is built and published for `linux/amd64` and `linux/arm64` by the reusable workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch#publishing-on-docker-hub).
+`npm test` checks the feature register ([FEATURES.md](FEATURES.md), [TESTS.md](TESTS.md)), that no npm script of the tests builds an image, that every published port lies on every address of the host unless `BIND_ADDRESS` names one, the headless image contract, the command line options, and an end-to-end run in which a Python client asks five servers for files, the environment, the limits and the refusals (`tests/e2e/`). The image is built and published for `linux/amd64` and `linux/arm64` by the reusable workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch#publishing-on-docker-hub).
 
 [ARCHITECTURE.md](ARCHITECTURE.md) describes the server, request processing and deployment.
